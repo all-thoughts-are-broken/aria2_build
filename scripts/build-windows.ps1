@@ -63,7 +63,12 @@ if (Test-Path $sourceDir) { Remove-Item -Recurse -Force $sourceDir }
 if (Test-Path $packageDir) { Remove-Item -Recurse -Force $packageDir }
 
 Write-Host "==> Cloning Mile.Aria2 from $sourceOrigin ($MileAria2Ref)"
-if ($isLocalSource) {
+if ($MileAria2Ref -match '^[0-9a-f]{40}$') {
+    # 支持直接钉 commit：--branch 不认 SHA
+    git clone --filter=blob:none $sourceOrigin $sourceDir
+    git -C $sourceDir checkout --detach $MileAria2Ref
+}
+elseif ($isLocalSource) {
     git clone --branch $MileAria2Ref $sourceOrigin $sourceDir
 }
 else {

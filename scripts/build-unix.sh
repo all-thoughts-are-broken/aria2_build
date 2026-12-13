@@ -71,7 +71,11 @@ mkdir -p "$work_dir" "$output_dir"
 rm -rf "$source_dir" "$build_dir" "$install_dir" "$package_dir"
 
 echo "==> 克隆 aria2（${source_origin} @ ${aria2_ref}）"
-if [[ "$is_local_source" -eq 1 ]]; then
+if [[ "$aria2_ref" =~ ^[0-9a-f]{40}$ ]]; then
+  # 支持直接钉 commit：--branch 不认 SHA，只能先克隆再 checkout
+  git clone --filter=blob:none "$source_origin" "$source_dir"
+  git -C "$source_dir" checkout --detach "$aria2_ref"
+elif [[ "$is_local_source" -eq 1 ]]; then
   git clone --branch "$aria2_ref" "$source_origin" "$source_dir"
 else
   git clone --depth 1 --branch "$aria2_ref" "$source_origin" "$source_dir"
