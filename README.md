@@ -47,7 +47,8 @@ add_executable(app main.cpp)
 target_link_libraries(app PRIVATE Aria2::aria2)
 ```
 
-`find_package` 的版本号语义是 **SameMajorVersion**：请求 `1.37` / `1.40` 都能匹配 1.37.0 的包，请求 `2.0` 会被拒绝。
+`find_package` 的版本号语义是 **SameMajorVersion**：请求 `1.37` 或更低（如 `1.0`）能匹配 1.37.0 的包；
+请求 `1.40`（更高的小版本）或 `2.0`（跨大版本）会被拒绝。
 
 ### 能力范围
 
