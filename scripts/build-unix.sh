@@ -109,6 +109,9 @@ common_args=(
   "--without-sqlite3"
   # 不编 c-ares：DNS 交给系统解析器（hosts / nsswitch / DoH / VPN 分流都能生效）
   "--without-libcares"
+  # 关闭 NLS：否则 macOS 上会链接 brew 的 libintl，静态包里留下
+  # _libintl_* 未解析符号，消费方链接直接失败。库不需要翻译。
+  "--disable-nls"
   "--without-libnettle"
   "--without-libgmp"
   "--without-libgcrypt"

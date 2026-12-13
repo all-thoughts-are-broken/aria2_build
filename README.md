@@ -61,6 +61,7 @@ target_link_libraries(app PRIVATE Aria2::aria2)
 | SFTP (libssh2) | ❌ 未编译 |
 | SQLite Cookie DB | ❌ 未编译 |
 | c-ares（异步 DNS） | ❌ 未编译，见下 |
+| NLS（国际化翻译） | ❌ 关闭：避免依赖 libintl，库里也不需要翻译 |
 
 被裁掉的 API 仍在头文件里，但调用会失败。
 

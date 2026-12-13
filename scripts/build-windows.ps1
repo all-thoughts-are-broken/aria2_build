@@ -262,7 +262,10 @@ $llvmObjcopy = Get-ChildItem -Path "${env:ProgramFiles}\Microsoft Visual Studio"
     -Filter llvm-objcopy.exe -Recurse -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if ($llvmObjcopy) {
-    & $llvmObjcopy.FullName --strip-debug $finalLib 2>$null
+    # 走 cmd /c：PowerShell 直接把原生 stderr 重定向到 $null 会触发
+    # "StandardErrorEncoding is only supported when standard error is redirected"
+    $stripCmd = '"{0}" --strip-debug "{1}"' -f $llvmObjcopy.FullName, $finalLib
+    & cmd /c $stripCmd 2>&1 | Out-Null
     $sizeAfter = (Get-Item $finalLib).Length
     Write-Host ("    llvm-objcopy --strip-debug: {0:N0} KiB -> {1:N0} KiB" -f ($sizeBefore / 1KB), ($sizeAfter / 1KB))
 }
