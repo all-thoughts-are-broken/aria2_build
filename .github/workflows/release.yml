@@ -1,127 +1,244 @@
 name: release
 
+# 手动触发的发版流程：构建 → 测试 → 打包（zip + sha256）→ 发布 → 回验 checksum。
+#
+# 只有测试通过才会发布；发布后会把产物重新拉下来校验一遍，防止上传损坏。
+
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: GitHub release tag, for example v1.37.0-1
+        description: GitHub release tag，例如 v1.37.0-1
         required: true
         type: string
       package_version:
-        description: Version written into Aria2ConfigVersion.cmake
+        description: 包版本，纯数字语义版本（例如 1.37.0），写入 Aria2ConfigVersion.cmake
         required: true
         type: string
       aria2_ref:
-        description: aria2 git ref (branch or tag)
+        description: aria2 的 git ref（分支/tag/commit）
         required: true
         default: master
         type: string
       mile_aria2_ref:
-        description: Mile.Aria2 git ref (branch or tag)
+        description: Mile.Aria2 的 git ref（分支/tag/commit）
         required: true
         default: main
         type: string
+      skip_network_tests:
+        description: 跳过需要公网的测试（仅本地 HTTP）
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
 jobs:
-  build:
-    name: build-${{ matrix.package_id }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            package_id: linux-x64
-            platform: linux
-          - os: macos-15-intel
-            package_id: macos-x64
-            platform: macos
-          - os: windows-2022
-            package_id: windows-x64-msvc-mt
-            platform: windows
-
+  linux:
+    name: linux-x64
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
-      - name: Checkout packaging repo
-        uses: actions/checkout@v4
-
-      - name: Install Linux build dependencies
-        if: matrix.platform == 'linux'
+      - name: Install build prerequisites
         shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y autoconf automake autopoint gettext libtool pkg-config zlib1g-dev libssl-dev
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential git curl ca-certificates python3 cmake \
+            autoconf automake libtool pkg-config gettext autopoint \
+            zlib1g-dev libssl-dev
 
-      - name: Install macOS build dependencies
-        if: matrix.platform == 'macos'
+      - uses: actions/checkout@v4
+
+      - name: Build package
+        shell: bash
+        env:
+          PKG_VERSION: ${{ inputs.package_version }}
+          ARIA2_REF: ${{ inputs.aria2_ref }}
+        run: |
+          set -euo pipefail
+          bash scripts/build-unix.sh linux "$PKG_VERSION" \
+            "$RUNNER_TEMP/work" "$PWD/out" "$ARIA2_REF" \
+            "aria2-minimal-$PKG_VERSION-linux"
+
+      - name: Test package
+        shell: bash
+        env:
+          SKIP_NETWORK_TESTS: ${{ inputs.skip_network_tests && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          bash scripts/test-package.sh "$PWD/out/aria2-minimal-${{ inputs.package_version }}-linux" "$RUNNER_TEMP/test"
+
+      - name: Archive and checksum
         shell: bash
         run: |
+          set -euo pipefail
+          cd out
+          name="aria2-minimal-${{ inputs.release_tag }}-linux-x64"
+          cmake -E tar cf "${name}.zip" --format=zip "aria2-minimal-${{ inputs.package_version }}-linux"
+          sha256sum "${name}.zip" > "${name}.zip.sha256"
+          cat "${name}.zip.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            out/*.zip
+            out/*.sha256
+            out/*/METADATA.txt
+          if-no-files-found: error
+
+  macos:
+    name: macos-x64
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
           brew install autoconf automake gettext libtool pkg-config
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
 
-      - name: Set up MSBuild
-        if: matrix.platform == 'windows'
-        uses: microsoft/setup-msbuild@v2
+      - name: Build package
+        shell: bash
+        env:
+          PKG_VERSION: ${{ inputs.package_version }}
+          ARIA2_REF: ${{ inputs.aria2_ref }}
+        run: |
+          set -euo pipefail
+          bash scripts/build-unix.sh macos "$PKG_VERSION" \
+            "$RUNNER_TEMP/work" "$PWD/out" "$ARIA2_REF" \
+            "aria2-minimal-$PKG_VERSION-macos"
 
-      - name: Build Unix package
-        if: matrix.platform != 'windows'
+      - name: Test package
+        shell: bash
+        env:
+          SKIP_NETWORK_TESTS: ${{ inputs.skip_network_tests && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          bash scripts/test-package.sh "$PWD/out/aria2-minimal-${{ inputs.package_version }}-macos" "$RUNNER_TEMP/test"
+
+      - name: Archive and checksum
         shell: bash
         run: |
-          bash scripts/build-unix.sh \
-            "${{ matrix.platform }}" \
-            "${{ inputs.package_version }}" \
-            "${{ runner.temp }}/work" \
-            "${{ github.workspace }}/out" \
-            "${{ inputs.aria2_ref }}"
+          set -euo pipefail
+          cd out
+          name="aria2-minimal-${{ inputs.release_tag }}-macos-x64"
+          cmake -E tar cf "${name}.zip" --format=zip "aria2-minimal-${{ inputs.package_version }}-macos"
+          shasum -a 256 "${name}.zip" > "${name}.zip.sha256"
+          cat "${name}.zip.sha256"
 
-      - name: Build Windows package
-        if: matrix.platform == 'windows'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64
+          path: |
+            out/*.zip
+            out/*.sha256
+            out/*/METADATA.txt
+          if-no-files-found: error
+
+  windows:
+    name: windows-x64-msvc-mt
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build package
         shell: pwsh
         run: |
+          $pkg = "aria2-minimal-${{ inputs.package_version }}-windows-x64-msvc-mt"
           ./scripts/build-windows.ps1 `
             -PackageVersion "${{ inputs.package_version }}" `
-            -WorkDir "${{ runner.temp }}\work" `
-            -OutputDir "${{ github.workspace }}\out" `
-            -MileAria2Ref "${{ inputs.mile_aria2_ref }}"
+            -WorkDir "$env:RUNNER_TEMP\work" `
+            -OutputDir "$env:GITHUB_WORKSPACE\out" `
+            -MileAria2Ref "${{ inputs.mile_aria2_ref }}" `
+            -PackageName $pkg
 
-      - name: Archive package
+      - name: Test package
         shell: pwsh
-        env:
-          ARCHIVE_NAME: aria2-minimal-${{ inputs.release_tag }}-${{ matrix.package_id }}.zip
         run: |
-          $archivePath = Join-Path $env:RUNNER_TEMP $env:ARCHIVE_NAME
+          $pkg = "aria2-minimal-${{ inputs.package_version }}-windows-x64-msvc-mt"
+          $skip = "${{ inputs.skip_network_tests }}" -eq "true"
+          ./scripts/test-package.ps1 `
+            -PackageDir "$env:GITHUB_WORKSPACE\out\$pkg" `
+            -WorkDir "$env:RUNNER_TEMP\test" `
+            -SkipNetworkTests:$skip
+
+      - name: Archive and checksum
+        shell: pwsh
+        run: |
+          $name = "aria2-minimal-${{ inputs.release_tag }}-windows-x64-msvc-mt"
+          $pkg = "aria2-minimal-${{ inputs.package_version }}-windows-x64-msvc-mt"
           Push-Location (Join-Path $env:GITHUB_WORKSPACE "out")
-          cmake -E tar cf $archivePath --format=zip package
+          cmake -E tar cf "$name.zip" --format=zip $pkg
+          $hash = (Get-FileHash -Algorithm SHA256 "$name.zip").Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          Get-Content "$name.zip.sha256"
           Pop-Location
 
-      - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.package_id }}
-          path: ${{ runner.temp }}/aria2-minimal-${{ inputs.release_tag }}-${{ matrix.package_id }}.zip
+          name: windows-x64-msvc-mt
+          path: |
+            out/*.zip
+            out/*.sha256
+            out/*/METADATA.txt
           if-no-files-found: error
 
   release:
     name: publish-release
-    needs: build
-    runs-on: ubuntu-24.04
-
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release-artifacts
+          path: artifacts
+
+      - name: Compose release notes
+        run: |
+          set -euo pipefail
+          python3 scripts/release-notes.py artifacts release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
           target_commitish: ${{ github.sha }}
-          generate_release_notes: true
-          files: release-artifacts/**/*.zip
-          body: |
-            Upstream refs
-            - aria2: `${{ inputs.aria2_ref }}`
-            - Mile.Aria2: `${{ inputs.mile_aria2_ref }}`
+          name: aria2 static library ${{ inputs.release_tag }}
+          body_path: release-notes.md
+          files: |
+            artifacts/**/*.zip
+            artifacts/**/*.sha256
+
+      - name: Verify uploaded assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          rm -rf verify && mkdir verify
+          gh release download "$TAG" -R "${{ github.repository }}" --pattern '*.zip' --dir verify
+          gh release download "$TAG" -R "${{ github.repository }}" --pattern '*.sha256' --dir verify
+          cd verify
+          shopt -s nullglob
+          for checksum in *.sha256; do
+            sha256sum -c "$checksum"
+          done
+          ls -lh

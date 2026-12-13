@@ -1,0 +1,152 @@
+name: ci
+
+# 构建三个平台的静态包，并用生成的包真编一个消费者程序跑三类测试：
+#   本地 HTTP（字节级断言）/ 真实域名（验证 getaddrinfo）/ 真实 HTTPS（验证 TLS）
+#
+# Linux 在 debian:bookworm 容器里构建，glibc 2.36 基线，避免在 ubuntu-24.04
+# 上编出「只有新系统能链接」的产物。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package_version:
+        description: 包版本（纯数字，例如 1.37.0）
+        required: false
+        default: '1.37.0'
+      aria2_ref:
+        description: aria2 的分支/tag/commit
+        required: false
+        default: master
+      mile_aria2_ref:
+        description: Mile.Aria2 的分支/tag/commit
+        required: false
+        default: main
+
+env:
+  PACKAGE_VERSION: ${{ inputs.package_version || '1.37.0' }}
+  ARIA2_REF: ${{ inputs.aria2_ref || 'master' }}
+  MILE_ARIA2_REF: ${{ inputs.mile_aria2_ref || 'main' }}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux-x64
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      # 容器是裸 Debian：先装工具（含 git），否则 actions/checkout 跑不起来
+      - name: Install build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential git curl ca-certificates python3 cmake \
+            autoconf automake libtool pkg-config gettext autopoint \
+            zlib1g-dev libssl-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Build package
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-unix.sh linux "$PACKAGE_VERSION" \
+            "$RUNNER_TEMP/work" "$PWD/out" "$ARIA2_REF" \
+            "aria2-minimal-$PACKAGE_VERSION-linux"
+
+      - name: Test package
+        shell: bash
+        env:
+          SKIP_NETWORK_TESTS: ${{ vars.SKIP_NETWORK_TESTS || '0' }}
+        run: |
+          set -euo pipefail
+          bash scripts/test-package.sh "$PWD/out/aria2-minimal-$PACKAGE_VERSION-linux" "$RUNNER_TEMP/test"
+
+      - name: Show package size
+        shell: bash
+        run: |
+          set -euo pipefail
+          du -sh "out/aria2-minimal-$PACKAGE_VERSION-linux"
+          cat "out/aria2-minimal-$PACKAGE_VERSION-linux/METADATA.txt"
+
+  macos:
+    name: macos-x64
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install autoconf automake gettext libtool pkg-config
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+
+      - name: Build package
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-unix.sh macos "$PACKAGE_VERSION" \
+            "$RUNNER_TEMP/work" "$PWD/out" "$ARIA2_REF" \
+            "aria2-minimal-$PACKAGE_VERSION-macos"
+
+      - name: Test package
+        shell: bash
+        env:
+          SKIP_NETWORK_TESTS: ${{ vars.SKIP_NETWORK_TESTS || '0' }}
+        run: |
+          set -euo pipefail
+          bash scripts/test-package.sh "$PWD/out/aria2-minimal-$PACKAGE_VERSION-macos" "$RUNNER_TEMP/test"
+
+      - name: Show package size
+        shell: bash
+        run: |
+          set -euo pipefail
+          du -sh "out/aria2-minimal-$PACKAGE_VERSION-macos"
+          cat "out/aria2-minimal-$PACKAGE_VERSION-macos/METADATA.txt"
+
+  windows:
+    name: windows-x64-msvc-mt
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build package
+        shell: pwsh
+        run: |
+          $pkg = "aria2-minimal-$env:PACKAGE_VERSION-windows-x64-msvc-mt"
+          ./scripts/build-windows.ps1 `
+            -PackageVersion "$env:PACKAGE_VERSION" `
+            -WorkDir "$env:RUNNER_TEMP\work" `
+            -OutputDir "$env:GITHUB_WORKSPACE\out" `
+            -MileAria2Ref "$env:MILE_ARIA2_REF" `
+            -PackageName $pkg
+
+      - name: Test package
+        shell: pwsh
+        run: |
+          $pkg = "aria2-minimal-$env:PACKAGE_VERSION-windows-x64-msvc-mt"
+          $skip = if ("${{ vars.SKIP_NETWORK_TESTS }}" -eq "1") { $true } else { $false }
+          ./scripts/test-package.ps1 `
+            -PackageDir "$env:GITHUB_WORKSPACE\out\$pkg" `
+            -WorkDir "$env:RUNNER_TEMP\test" `
+            -SkipNetworkTests:$skip
+
+      - name: Show package size
+        shell: pwsh
+        run: |
+          $pkg = "out\aria2-minimal-$env:PACKAGE_VERSION-windows-x64-msvc-mt"
+          Get-ChildItem "$pkg\lib" | ForEach-Object { "{0}  {1:N0} KiB" -f $_.Name, ($_.Length / 1KB) }
+          Get-Content "$pkg\METADATA.txt"
