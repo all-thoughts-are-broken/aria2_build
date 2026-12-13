@@ -51,7 +51,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential git curl ca-certificates python3 cmake \
             autoconf automake libtool pkg-config gettext autopoint \
-            zlib1g-dev libssl-dev
+            zlib1g-dev libssl-dev diffutils
 
       - uses: actions/checkout@v4
 
