@@ -260,10 +260,14 @@ else
   lib_sha256="$(shasum -a 256 "${package_dir}/lib/libaria2.a" | awk '{print $1}')"
 fi
 
-compiler_line="$( { ${CXX:-c++} --version 2>/dev/null || true; } | head -1)"
+# 用 sed -n '1p' 而不是 head -1：head 会提前关闭管道，配合 pipefail 会让
+# 上游命令收到 SIGPIPE，`|| echo unknown` 就会把 "unknown" 追加到结果里。
+compiler_line="$( { ${CXX:-c++} --version 2>/dev/null || true; } | sed -n '1p')"
+[[ -n "$compiler_line" ]] || compiler_line="unknown"
 glibc_line="unknown"
 if [[ "$platform" == "linux" ]]; then
-  glibc_line="$(ldd --version 2>/dev/null | head -1 || echo unknown)"
+  glibc_line="$(ldd --version 2>&1 | sed -n '1p' || true)"
+  [[ -n "$glibc_line" ]] || glibc_line="unknown"
 fi
 
 cat > "${package_dir}/METADATA.txt" <<EOF
