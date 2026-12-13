@@ -168,12 +168,10 @@ cp "$built_lib" "${package_dir}/lib/libaria2.a"
 
 # 二次保险：-g0 已经生效时这一步几乎不减体积；万一上游覆盖了 CFLAGS 也能兜住。
 before_size="$(wc -c < "${package_dir}/lib/libaria2.a")"
+# -g0 已经把调试信息关掉了，这里只是兜底（万一上游覆盖了 CFLAGS）。
+# macOS 的 strip 对归档反而会变大（实测 4280 KiB -> 4647 KiB），所以只在 Linux 上做。
 if [[ "$platform" == "linux" ]]; then
   strip --strip-debug "${package_dir}/lib/libaria2.a" 2>/dev/null || true
-else
-  strip -S "${package_dir}/lib/libaria2.a" 2>/dev/null \
-    || strip -x "${package_dir}/lib/libaria2.a" 2>/dev/null \
-    || true
 fi
 after_size="$(wc -c < "${package_dir}/lib/libaria2.a")"
 echo "    libaria2.a: $((before_size / 1024)) KiB -> $((after_size / 1024)) KiB"

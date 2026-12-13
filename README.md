@@ -95,14 +95,20 @@ target_link_libraries(app PRIVATE Aria2::aria2)
 
 | 平台 | 环境 | 产物 |
 | --- | --- | --- |
-| linux-x64 | `debian:bookworm` 容器（GCC 12，glibc 2.36） | `libaria2.a`（约 6 MB） |
-| macos-x64 | `macos-15-intel`（Apple Clang，Apple TLS） | `libaria2.a` |
-| windows-x64 | `windows-2022`（MSVC，`/MT`） | `aria2.lib` + `zlib.lib` |
+| linux-x64 | `debian:bookworm` 容器（GCC 12，glibc 2.36） | `libaria2.a`，5.8 MB |
+| macos-x64 | `macos-15-intel`（Apple Clang，Apple TLS） | `libaria2.a`，4.5 MB |
+| windows-x64 | `windows-2022`（MSVC，`/MT`） | `aria2.lib` 18.7 MB + `zlib.lib` |
 
 Linux 特意在 Debian 12 容器里构建：如果在 `ubuntu-24.04`（glibc 2.39）上编，
 产物会带上 `__isoc23_strtol` 这类新符号，Debian 12 / Ubuntu 22.04 的用户链接时会直接失败。
 
-调试信息在构建时就关掉了（`-g0` / `DebugInformationFormat=None`），Linux 的 `libaria2.a` 从 156 MB 降到 6 MB。
+调试信息在构建时就关掉了（`-g0` / `DebugInformationFormat=None`），静态库体积变化：
+
+| 平台 | 之前 | 现在 |
+| --- | --- | --- |
+| Linux | 156 MB | 5.8 MB |
+| macOS | 87 MB | 4.5 MB |
+| Windows | 57.6 MB | 18.7 MB |
 
 ### 触发构建
 
