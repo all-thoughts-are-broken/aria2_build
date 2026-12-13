@@ -31,7 +31,8 @@ def main() -> int:
     output = Path(sys.argv[2])
 
     entries = []
-    for meta_file in sorted(artifacts.glob("*/METADATA.txt")):
+    # artifact 下载后是 <平台>/<包名>/METADATA.txt 这种两层结构，用 rglob
+    for meta_file in sorted(artifacts.rglob("METADATA.txt")):
         meta = parse_metadata(meta_file)
         entries.append((meta_file, meta))
 
