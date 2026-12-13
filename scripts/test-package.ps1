@@ -36,11 +36,24 @@ $python = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } els
 $server = Start-Process -FilePath $python `
     -ArgumentList "-m", "http.server", "$Port", "--bind", "127.0.0.1", "--directory", $fixtureDir `
     -PassThru -WindowStyle Hidden
-Start-Sleep -Seconds 2
+
+# 等到真的能访问再继续
+$ready = $false
+for ($i = 0; $i -lt 50; $i++) {
+    try {
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/blob.bin" -UseBasicParsing -TimeoutSec 2
+        if ($resp.StatusCode -eq 200) { $ready = $true; break }
+    }
+    catch { Start-Sleep -Milliseconds 200 }
+}
+if (-not $ready) { throw "本地 HTTP 服务没有起来" }
 
 try {
     Write-Host "==> 编译消费者（CMAKE_PREFIX_PATH=$PackageDir）"
-    & cmake -S $consumerSrc -B $buildDir -A x64 -DCMAKE_PREFIX_PATH=$PackageDir
+    # 正斜杠：避免 Windows 路径里的反斜杠在 -D 参数里被误解析
+    $prefix = $PackageDir -replace '\\', '/'
+    & cmake -S $consumerSrc -B $buildDir -A x64 `
+        "-DCMAKE_PREFIX_PATH=$prefix" "-DAria2_DIR=$prefix/cmake"
     if ($LASTEXITCODE -ne 0) { throw "cmake configure 失败" }
     & cmake --build $buildDir --config Release --parallel
     if ($LASTEXITCODE -ne 0) { throw "cmake build 失败" }

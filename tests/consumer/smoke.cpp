@@ -64,6 +64,16 @@ int main(int argc, char **argv) {
     }
 
     const int rv = aria2::run(session, aria2::RUN_DEFAULT);
+
+    // 在 sessionFinal 之前取快照，失败时好打印 aria2 自己的诊断信息
+    int status = -1;
+    int error_code = -1;
+    if (aria2::DownloadHandle *dh = aria2::getDownloadHandle(session, gid)) {
+        status = static_cast<int>(dh->getStatus());
+        error_code = dh->getErrorCode();
+        aria2::deleteDownloadHandle(dh);
+    }
+
     aria2::sessionFinal(session);
     aria2::libraryDeinit();
 
@@ -72,7 +82,8 @@ int main(int argc, char **argv) {
 
     const auto size = std::filesystem::file_size(target, ec);
     if (ec) {
-        std::fprintf(stderr, "FAIL: %s 没有产生输出文件\n", url.c_str());
+        std::fprintf(stderr, "FAIL: %s 没有产生输出文件（run=%d status=%d errorCode=%d）\n",
+                     url.c_str(), rv, status, error_code);
         return 1;
     }
     if (size == 0) {

@@ -35,15 +35,31 @@ with open(sys.argv[1], "wb") as f:
     f.write(data)
 PY
 
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$fixture_dir" >/dev/null 2>&1 &
+server_log="${work_dir}/http-server.log"
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$fixture_dir" >"$server_log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-sleep 1
+
+# 等到真的能访问再继续：直接 sleep 1 在慢一点的 runner 上会假失败
+ready=0
+for _ in $(seq 1 50); do
+  if curl -fsS -o /dev/null "http://127.0.0.1:${port}/blob.bin" 2>/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 0.2
+done
+if [[ "$ready" -ne 1 ]]; then
+  echo "本地 HTTP 服务没有起来，服务端日志：" >&2
+  cat "$server_log" >&2 || true
+  exit 1
+fi
 
 echo "==> 编译消费者（CMAKE_PREFIX_PATH=${package_dir}）"
 cmake -S "$consumer_src" -B "$build_dir" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="$package_dir" >/dev/null
+  -DCMAKE_PREFIX_PATH="$package_dir" \
+  -DAria2_DIR="$package_dir/cmake" >/dev/null
 cmake --build "$build_dir" --parallel
 
 exe="${build_dir}/bin/aria2_smoke"
