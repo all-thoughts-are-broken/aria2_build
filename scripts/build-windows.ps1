@@ -351,6 +351,22 @@ endif()
 $libHash = (Get-FileHash -Algorithm SHA256 $finalLib).Hash.ToLower()
 $libSize = (Get-Item $finalLib).Length
 $msbuildVersion = (& msbuild -version 2>$null | Select-Object -Last 1)
+# TLS 后端：Mile.Aria2 默认用 Windows 原生 Schannel（WinTLS），
+# 与 Linux(OpenSSL) / macOS(AppleTLS) 不同；证书走系统存储，--ca-certificate 会被忽略。
+$tlsRawConfig = Get-Content -Raw (Join-Path $sourceDir "Mile.Aria2.Library\config.h")
+$tlsBackend = if ($tlsRawConfig -match '(?m)^#define HAVE_WINTLS 1') {
+    "WinTLS/SChannel (system certificate store; --ca-certificate is ignored)"
+}
+elseif ($tlsRawConfig -match '(?m)^#define HAVE_OPENSSL 1') {
+    "OpenSSL (system)"
+}
+elseif ($tlsRawConfig -match '(?m)^#define HAVE_LIBGNUTLS 1') {
+    "GnuTLS (system)"
+}
+else {
+    "unknown"
+}
+
 $metadata = @"
 package          : $PackageName
 package-version  : $PackageVersion
@@ -369,7 +385,7 @@ aria2.lib bytes  : $libSize
 features         : HTTP/HTTPS only
   - disabled     : bittorrent, metalink, websocket, xml-rpc, sftp/libssh2,
                    sqlite cookie db, expat/libxml2, c-ares
-  - tls          : as configured by Mile.Aria2
+  - tls          : $tlsBackend
   - zlib         : bundled static zlib.lib
 
 dns              : system resolver via getaddrinfo (no c-ares)

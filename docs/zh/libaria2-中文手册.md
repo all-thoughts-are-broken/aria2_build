@@ -489,10 +489,14 @@ aria2 的选项是"名字 → 字符串"的键值对。**分三类**，传错位
 | 选项 | 类别 | 说明 |
 | --- | --- | --- |
 | `check-certificate` | **全局** | 是否校验证书，默认 `true`。**不要为了省事关掉** |
-| `ca-certificate` | **全局** | 指定 CA bundle（PEM）。静态链接 OpenSSL 或精简容器里常需要 |
+| `ca-certificate` | **全局** | 指定 CA bundle（PEM）。**只在 OpenSSL 后端生效**；Windows（Schannel）和 macOS（AppleTLS）用系统证书存储，这个选项会被忽略 |
 | `certificate` / `private-key` | 全局 | 客户端证书 |
 | `min-tls-version` | 全局 | 最低 TLS 版本 |
 | `verify-peer` | 全局 | 对端校验（默认 `true`） |
+
+> **三个平台的 TLS 后端不一样**（详见 [07 章](07-已知限制.md#1-三个平台的-tls-后端不同)）：
+> Linux 用 OpenSSL、macOS 用 AppleTLS、Windows 用 WinTLS/SChannel。
+> 前者的证书路径由选项控制，后两者由系统证书存储 + 组策略控制。
 
 ## 6. 限速与日志
 
@@ -766,7 +770,10 @@ upstream-ref     : master
 compiler         : c++ (Deepin 12.3.0) 12.3.0
 glibc            : ldd (Debian GLIBC 2.36) 2.36
 libaria2.a sha256: ...
-libaria2.a bytes : 6162432
+libaria2.a bytes : 6110208
+
+features         : HTTP/HTTPS only
+  - tls          : OpenSSL 3.x (system, --ca-certificate honoured)   # Windows 包是 WinTLS/SChannel
 ```
 
 `upstream-commit` 是**解析后的 SHA**，不是分支名——分支会移动，只有 SHA 能复现。
@@ -812,7 +819,33 @@ bash scripts/test-package.sh .dist/aria2-minimal-1.37.0-linux .verify
 
 ---
 
-## 1. DNS 走系统解析器（没有 c-ares）
+## 1. 三个平台的 TLS 后端不同
+
+| 平台 | 后端 | 证书来源 | `--ca-certificate` |
+| --- | --- | --- | --- |
+| Linux | OpenSSL 3.x | OpenSSL 默认 CA 路径，或你显式指定 | ✅ 生效 |
+| macOS | AppleTLS（系统 Security 框架） | 系统钥匙串 | ❌ 忽略 |
+| Windows | WinTLS（Schannel） | Windows 证书存储 + 组策略/企业 CA | ❌ 忽略 |
+
+这不是我们改的，是上游的默认策略：aria2 在 Windows 上**优先**用 Schannel（`--without-wintls` 才会退回
+OpenSSL/GnuTLS），macOS 上优先用 AppleTLS。依据是 Mile.Aria2 的 `config.h`：
+
+```
+/* #undef HAVE_OPENSSL */
+#define HAVE_WINTLS 1
+```
+
+成品 `aria2.lib` 里也能验证：有 `AcquireCredentialsHandleW` / `InitializeSecurityContextW` /
+`EncryptMessage` 等 Schannel 符号，没有任何 `SSL_CTX_new` 这类 OpenSSL 符号。
+
+**实践含义**：
+
+- Windows 上的证书校验走系统，企业环境里由域策略/证书存储决定，`--check-certificate=false` 仍然可用来关校验；
+- 想让 Windows 包用 OpenSSL（比如统一 CA 配置），得在 Mile.Aria2 的 `config.h` 里
+  `#define HAVE_OPENSSL 1` / `/* #undef HAVE_WINTLS */`，并补上 OpenSSL 的静态库依赖——本仓库目前不这么做；
+- Linux 上如果要换 CA，用 `ca-certificate` 指定 PEM 即可。
+
+## 2. DNS 走系统解析器（没有 c-ares）
 
 这是最容易踩的一条，也是最容易被误判成"网络问题"的一条。
 
@@ -869,7 +902,7 @@ else
 
 ---
 
-## 2. 只承诺 HTTP/HTTPS
+## 3. 只承诺 HTTP/HTTPS
 
 | 能力 | 状态 |
 | --- | --- |
@@ -886,7 +919,7 @@ else
 
 ---
 
-## 3. Linux 静态链接 + DNS 的矛盾
+## 4. Linux 静态链接 + DNS 的矛盾
 
 如果你把 `libaria2.a` 链成**完全静态**的可执行文件（`-static`），会因为 DNS 而翻车：
 
@@ -901,12 +934,12 @@ libnss_files.so.2
 也就是说，静态二进制在运行时**仍要加载宿主机的 `libnss_dns.so.2`**，而且必须是链接时那个 glibc 版本的模块。
 "拷到任何机器都能跑"在这个组合下不成立。
 
-- 想彻底避开：要么用 c-ares（本包没有，见第 1 节），要么把 DNS 结果预先解析成 IP 再传入；
+- 想彻底避开：要么用 c-ares（本包没有，见第 2 节），要么把 DNS 结果预先解析成 IP 再传入；
 - 只想"不带第三方 .so"（libssl/libcrypto/libz 静态，glibc 动态）：没问题，正常链接即可。
 
 ---
 
-## 4. Windows 上必须 `/MT`
+## 5. Windows 上必须 `/MT`
 
 包里的 `aria2.lib`、`zlib.lib` 都是 `/MT`（静态 CRT）编的。消费方用 `/MD` 会：
 
@@ -927,7 +960,7 @@ Debug 配置也建议用 `MultiThreaded`（不带 `Debug`）——包里只有 R
 
 ---
 
-## 5. 选项放错位置 = 静默失效
+## 6. 选项放错位置 = 静默失效
 
 ```cpp
 // ❌ out 放全局：不生效，文件按 URL 命名（目录 URL 变成 index.html）
@@ -943,7 +976,7 @@ aria2::addUri(session, &gid, {url}, per);
 
 ---
 
-## 6. 其他容易踩的点
+## 7. 其他容易踩的点
 
 | 现象 | 原因 | 解决 |
 | --- | --- | --- |
@@ -959,7 +992,7 @@ aria2::addUri(session, &gid, {url}, per);
 
 ---
 
-## 7. 排查顺序
+## 8. 排查顺序
 
 1. **能不能解析**：用 `getent hosts <域名>`（Linux）/ `nslookup <域名>`（Windows）确认系统层能解析；
 2. **选项传对了吗**：`out`/`dir` 位置、代理是否显式传入；

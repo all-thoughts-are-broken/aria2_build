@@ -281,7 +281,7 @@ libaria2.a bytes : ${after_size}
 features         : HTTP/HTTPS only
   - disabled     : bittorrent, metalink, websocket, xml-rpc, sftp/libssh2,
                    sqlite cookie db, expat/libxml2, c-ares
-  - tls          : $([[ "$platform" == "linux" ]] && echo "OpenSSL 3.x (system)" || echo "Apple TLS (system)")
+  - tls          : $([[ "$platform" == "linux" ]] && echo "OpenSSL 3.x (system, --ca-certificate honoured)" || echo "AppleTLS (system store; --ca-certificate is ignored)")
   - zlib         : system
 
 dns              : system resolver via getaddrinfo (no c-ares)

@@ -93,11 +93,13 @@ target_link_libraries(app PRIVATE Aria2::aria2)
 
 ### 构建环境
 
-| 平台 | 环境 | 产物 |
-| --- | --- | --- |
-| linux-x64 | `debian:bookworm` 容器（GCC 12，glibc 2.36） | `libaria2.a`，5.8 MB |
-| macos-x64 | `macos-15-intel`（Apple Clang，Apple TLS） | `libaria2.a`，4.5 MB |
-| windows-x64 | `windows-2022`（MSVC，`/MT`） | `aria2.lib` 18.7 MB + `zlib.lib` |
+| 平台 | 环境 | 产物 | TLS 后端 |
+| --- | --- | --- | --- |
+| linux-x64 | `debian:bookworm` 容器（GCC 12，glibc 2.36） | `libaria2.a`，5.8 MB | OpenSSL 3.x |
+| macos-x64 | `macos-15-intel`（Apple Clang） | `libaria2.a`，4.5 MB | AppleTLS（系统钥匙串） |
+| windows-x64 | `windows-2022`（MSVC，`/MT`） | `aria2.lib` 18.7 MB + `zlib.lib` | WinTLS / Schannel（系统证书存储） |
+
+后两个后端认系统证书存储，**`--ca-certificate` 会被忽略**；要统一个 CA 配置请走 Linux，或改 Mile.Aria2 的编译配置。
 
 Linux 特意在 Debian 12 容器里构建：如果在 `ubuntu-24.04`（glibc 2.39）上编，
 产物会带上 `__isoc23_strtol` 这类新符号，Debian 12 / Ubuntu 22.04 的用户链接时会直接失败。
